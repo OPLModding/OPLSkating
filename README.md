@@ -1,6 +1,6 @@
 # OPLSkating
 
-A port of Competitive Skating v1041 from Workshop item `3670938826`, with its skating equations and 72 original tuning defaults retained, current Puck API support, and JSON physics configuration.
+A port of Competitive Skating v1041 from Workshop item `3670938826`, with its skating equations, the OPL default preset, current Puck API support, and JSON physics configuration. Settings outside the OPL preset retain the Workshop defaults.
 
 Built against the locally installed Puck Steam build `27199969`. The plugin targets `netstandard2.1`, matching the current Unity managed assemblies.
 
@@ -29,7 +29,7 @@ Edit the **server's** config, then disable/re-enable the plugin or restart the s
 
 | Section | Settings | Purpose |
 | --- | ---: | --- |
-| `Physics` | 100 | All 72 original mod settings plus 28 formerly inline gameplay coefficients. |
+| `Physics` | 104 | All 72 original mod settings, 28 formerly inline coefficients, and four sprint-fatigue settings. |
 | `MovementOverrides` | 18 | Puck acceleration, forward/backward speed caps, drag, braking and turning. |
 | `PlayerBodyOverrides` | 27 | Puck stamina, jumping, balance, sliding, gravity and related body settings. |
 
@@ -56,7 +56,11 @@ For example, change these existing entries:
 }
 ```
 
-Partial config files are supported: omitted values use the original defaults and are added on load. Keep `SchemaVersion` at `1` if supplied.
+Partial config files are supported: omitted values use the OPL defaults and are added on load. Keep `SchemaVersion` at `1` if supplied. A preset wrapped in `"Settings"` is also accepted and converted to `"Physics"` on load; do not supply both sections.
+
+The default preset increases stamina costs, sets directional braking to 1, uses forward/backward lateral speed caps of 8/10.5 and acceleration of 30/20, and removes the charged lateral speed bonus and lateral-to-forward transfer. The exact supplied values, including decimal precision, are recorded in [tests/Fixtures/default-settings.json](tests/Fixtures/default-settings.json).
+
+Sprint fatigue builds while grounded and sprinting at or above `GlobalMaxGroundSpeed * SprintFatigueThreshold`, and recovers when that condition is no longer met. Build/recovery times are in seconds; the minimum speed fraction controls the sprint speed cap at full fatigue. The OPL default of `SprintFatigueMinSpeedFraction: 1.0` disables slowdown.
 
 Settings names match the original tuning fields: sprint/overspeed, lateral charge, crossover timing, edgework, carve, stamina, tackle response, rear-bump transfer, first-mover burst, pressure escape, and ground/air speed limits. The additional fields expose timing gates, crossover stamina/rotation coefficients, momentum-restoration thresholds, carve damping, and rear-bump cooldown/impulse coefficients.
 
@@ -97,7 +101,7 @@ dotnet run --project .\tests\OPLSkating.Tests.csproj -c Release -- .
 
 Optional positional arguments are the project directory, Puck directory, and original Workshop DLL path.
 
-Checks compare all 72 default initializers directly with the original DLL, exercise config creation/round-tripping/partial updates/error preservation, verify settings consumers, and resolve the Harmony targets/private fields/menu hooks against the installed game.
+Checks verify all 35 values in the requested preset, compare unspecified default initializers with the original DLL, exercise config creation/round-tripping/partial updates/error preservation and sprint fatigue, verify settings consumers, and resolve the Harmony targets/private fields/menu hooks against the installed game.
 
 The port updates the original network-variable accesses, native dash hook, Unity entity IDs/contact IDs, and chat lookup. It also restores overridden fields/contact flags and removes runtime/UI objects when disabled.
 

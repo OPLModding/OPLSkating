@@ -39,4 +39,5 @@ public struct RhythmTracker
     public float recentPeakSpeed;
 
     public float lastBodyHitTime;
+    public float sprintFatigue;
 }

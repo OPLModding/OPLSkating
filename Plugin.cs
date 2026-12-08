@@ -13,7 +13,7 @@ namespace OPLSkating;
 public class Plugin : global::IPuckPlugin
 {
     public const string ModName = "OPLSkating";
-    public const string ModVersion = "1.1.0";
+    public const string ModVersion = "1.1.1";
     public const string ModGuid = "gwa.puck.oplskating";
     public const uint ModVersionHash = 1041;
     public static SkatingConfig Settings { get; private set; } = new SkatingConfig();

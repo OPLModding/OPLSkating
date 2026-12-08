@@ -28,6 +28,16 @@ public static class FixedUpdate_Patch
 
     private static readonly FieldInfo F_BackwardsSprintOverspeedAcceleration = AccessTools.Field(typeof(Movement), "backwardsSprintOverspeedAcceleration");
 
+    private static float UpdateSprintFatigue(ref RhythmTracker rhythm, bool sprinting, bool grounded, float speed)
+    {
+        bool building = sprinting && grounded &&
+            speed >= Plugin.Physics.GlobalMaxGroundSpeed * Plugin.Physics.SprintFatigueThreshold;
+        rhythm.sprintFatigue = SprintFatigue.Advance(rhythm.sprintFatigue, building, Time.fixedDeltaTime,
+            Plugin.Physics.SprintFatigueBuildSeconds, Plugin.Physics.SprintFatigueRecoverySeconds);
+        return SprintFatigue.SpeedLimit(rhythm.sprintFatigue, Plugin.Physics.GlobalMaxGroundSpeed,
+            Plugin.Physics.SprintFatigueMinSpeedFraction);
+    }
+
     private static float GetF(FieldInfo f, Movement m, float fallback)
     {
         return (f != null && m != null) ? ((float)f.GetValue(m)) : fallback;
@@ -218,6 +228,7 @@ public static class FixedUpdate_Patch
         Vector3 vector2 = quaternion * Vector3.forward;
         if (__instance.HasSlipped || __instance.HasFallen)
         {
+            UpdateSprintFatigue(ref rhythm, false, false, 0f);
             ReturnStrippedLateral(__instance, ref __state);
             rhythm.lastInjectedVector = Vector3.zero;
             rhythm.wasVanillaSliding = false;
@@ -540,9 +551,11 @@ public static class FixedUpdate_Patch
                 float num51 = Mathf.MoveTowards(flatVel.magnitude, num8, Plugin.Physics.SprintCoastBleedRate * Time.fixedDeltaTime);
                 flatVel = flatVel.normalized * num51;
             }
-            if (flatVel.magnitude > Plugin.Physics.GlobalMaxGroundSpeed)
+            float fatigueSpeedLimit = UpdateSprintFatigue(ref rhythm, value, true, flatVel.magnitude);
+            float groundSpeedLimit = value ? fatigueSpeedLimit : Plugin.Physics.GlobalMaxGroundSpeed;
+            if (flatVel.magnitude > groundSpeedLimit)
             {
-                flatVel = flatVel.normalized * Plugin.Physics.GlobalMaxGroundSpeed;
+                flatVel = flatVel.normalized * groundSpeedLimit;
             }
             float num52 = ((__state.rawMove.y < -Plugin.Physics.MoveInputDeadZone) ? (value ? (num3 * Plugin.Physics.BackwardTopFraction) : (num2 * Plugin.Physics.BackwardTopFractionNormal)) : ((!(Mathf.Abs(__state.rawMove.y) <= Plugin.Physics.MoveInputDeadZone) || (!__state.left && !__state.right)) ? (value ? num9 : num8) : num48));
             Separation.FirstMover(__instance, ref flatVel, __state.rawMove, __state.left, __state.right, value, vector2, vector, num52, num52);
@@ -573,6 +586,8 @@ public static class FixedUpdate_Patch
                     flatVel += vector2 * (num53 - num58);
                 }
             }
+            if (value && Plugin.Physics.SprintFatigueMinSpeedFraction < 1f && flatVel.magnitude > groundSpeedLimit)
+                flatVel = flatVel.normalized * groundSpeedLimit;
             rigidbody.linearVelocity = new Vector3(flatVel.x, linearVelocity.y, flatVel.z);
             __state.latSpeed = 0f;
             BodyState.Speed(__instance).Value = flatVel.magnitude;
@@ -586,6 +601,7 @@ public static class FixedUpdate_Patch
             Vector3 linearVelocity2 = rigidbody.linearVelocity;
             Vector3 vector4 = new Vector3(linearVelocity2.x, 0f, linearVelocity2.z);
             float magnitude5 = vector4.magnitude;
+            UpdateSprintFatigue(ref rhythm, false, false, magnitude5);
             if (magnitude5 > Plugin.Physics.GlobalMaxAirSpeed && magnitude5 > 0.1f)
             {
                 float num59 = Mathf.MoveTowards(magnitude5, Plugin.Physics.GlobalMaxAirSpeed, Plugin.Physics.AirOverspeedBleedRate * Time.fixedDeltaTime);

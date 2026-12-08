@@ -23,9 +23,10 @@ internal static class Program
             string game = args.Length > 1 ? args[1] : @"C:\Program Files (x86)\Steam\steamapps\common\Puck";
             string workshop = args.Length > 2 ? args[2] : @"C:\Program Files (x86)\Steam\steamapps\workshop\content\2994020\3670938826\CompetitiveSkating.dll";
             CheckConfiguration(root);
-            CheckOriginalDefaults(workshop);
+            CheckOriginalDefaults(root, workshop);
+            CheckSprintFatigue();
             CheckGameContracts(root, Path.Combine(game, "Puck_Data", "Managed"));
-            Console.WriteLine("PASS: " + checks + " checks (configuration, original DLL defaults, and current Puck API).");
+            Console.WriteLine("PASS: " + checks + " checks (requested preset, configuration, sprint fatigue, and current Puck API).");
             return 0;
         }
         catch (Exception exception)
@@ -76,6 +77,22 @@ internal static class Program
         SkatingConfig partial = SkatingConfig.LoadOrCreate(path);
         Check(partial.Physics.GlobalMaxGroundSpeed == 12.3f && partial.Physics.TackleForceMultiplier == 0.07f, "Missing physics settings did not retain defaults.");
         Check(partial.MovementOverrides.Count == 18 && partial.PlayerBodyOverrides.Count == 27, "Missing game override keys were not populated.");
+        JObject preset = JObject.Parse(File.ReadAllText(Path.Combine(root, "tests", "Fixtures", "default-settings.json")));
+        JObject requested = (JObject)preset["Settings"];
+        foreach (var pair in requested)
+        {
+            FieldInfo field = typeof(PhysicsSettings).GetField(pair.Key);
+            Check(field != null && (float)field.GetValue(new PhysicsSettings()) == pair.Value.ToObject<float>(),
+                "Requested default mismatch: " + pair.Key);
+        }
+        File.WriteAllText(path, preset.ToString());
+        SkatingConfig imported = SkatingConfig.LoadOrCreate(path);
+        JObject importedPhysics = JObject.Parse(imported.ToJson())["Physics"] as JObject;
+        foreach (var pair in requested)
+            Check(importedPhysics[pair.Key].ToObject<float>() == pair.Value.ToObject<float>(),
+                "Settings-wrapper import changed " + pair.Key);
+        Check(JObject.Parse(File.ReadAllText(path))["Settings"] == null, "Legacy wrapper was not migrated.");
+        Check(imported.MovementOverrides.Count == 18, "Legacy import omitted underlying overrides.");
         foreach (string invalid in new[]
         {
             "{", "null", "{\"Physics\":null}", "{\"Physics\":{\"GlobalMaxGroundSpeed\":0}}",
@@ -83,7 +100,12 @@ internal static class Program
             "{\"Physics\":{\"CrossoverPerfectWindow\":0.6,\"CrossoverFalloffWindow\":0.1}}",
             "{\"MovementOverrides\":{\"drag\":-1}}", "{\"MovementOverrides\":{\"typo\":1}}",
             "{\"PlayerBodyOverrides\":{\"staminaRegenerationRate\":0}}",
-            "{\"Physics\":{\"TypoSetting\":1}}", "{\"SchemaVersion\":2}"
+            "{\"Physics\":{\"TypoSetting\":1}}", "{\"SchemaVersion\":2}",
+            "{\"Settings\":{},\"Physics\":{}}", "{\"Settings\":null}",
+            "{\"Physics\":{\"SprintFatigueBuildSeconds\":0}}",
+            "{\"Physics\":{\"SprintFatigueRecoverySeconds\":0}}",
+            "{\"Physics\":{\"SprintFatigueMinSpeedFraction\":1.1}}",
+            "{\"Physics\":{\"SprintFatigueThreshold\":0}}"
         })
         {
             File.WriteAllText(path, invalid);
@@ -94,7 +116,7 @@ internal static class Program
         var template = JObject.Parse(File.ReadAllText(Path.Combine(root, "config", SkatingConfig.FileName)));
         Check(JToken.DeepEquals(JObject.Parse(template.ToObject<SkatingConfig>().ToJson()),
             JObject.Parse(new SkatingConfig().ToJson())), "The shipped config differs from runtime defaults.");
-        Check(((JObject)template["Physics"]).Count == 100, "Physics settings are missing from the generated config.");
+        Check(((JObject)template["Physics"]).Count == 104, "Physics settings are missing from the generated config.");
         string sources = string.Join("\n", Directory.GetFiles(root, "*.cs")
             .Where(p => Path.GetFileName(p) != "SkatingConfig.cs").Select(File.ReadAllText));
         foreach (FieldInfo setting in typeof(PhysicsSettings).GetFields())
@@ -103,8 +125,10 @@ internal static class Program
     }
 
     // Read initial values from the supplied Workshop DLL's IL, without executing old Unity code.
-    private static void CheckOriginalDefaults(string workshop)
+    private static void CheckOriginalDefaults(string root, string workshop)
     {
+        JObject requested = (JObject)JObject.Parse(File.ReadAllText(
+            Path.Combine(root, "tests", "Fixtures", "default-settings.json")))["Settings"];
         using var stream = File.OpenRead(workshop);
         using var pe = new PEReader(stream);
         MetadataReader metadata = pe.GetMetadataReader();
@@ -143,7 +167,8 @@ internal static class Program
                     {
                         Check(literal != null, "Could not read the original initializer for " + name);
                         object expected = target.FieldType == typeof(bool) ? Convert.ToBoolean(literal) : Convert.ToSingle(literal);
-                        Check(Equals(target.GetValue(defaults), expected), "Original default mismatch: " + name);
+                        if (requested.TryGetValue(name, out JToken replacement)) expected = replacement.ToObject<float>();
+                        Check(Equals(target.GetValue(defaults), expected), "Unrequested default change: " + name);
                         matched.Add(name);
                     }
                 }
@@ -155,7 +180,21 @@ internal static class Program
                 : null;
         }
         Check(matched.Count == 72, "Expected to compare all 72 original physics settings, found " + matched.Count);
-        Console.WriteLine("All 72 original Workshop defaults match.");
+        Console.WriteLine("All 35 requested settings match; unspecified Workshop defaults remain unchanged.");
+    }
+
+    private static void CheckSprintFatigue()
+    {
+        var defaults = new PhysicsSettings();
+        Check(SprintFatigue.SpeedLimit(1f, defaults.GlobalMaxGroundSpeed, defaults.SprintFatigueMinSpeedFraction)
+            == defaults.GlobalMaxGroundSpeed, "The requested preset must disable fatigue slowdown.");
+        Check(Math.Abs(SprintFatigue.Advance(0f, true, 5f, 20f, 0.1f) - 0.25f) < 0.00001f,
+            "Fatigue does not build over the configured duration.");
+        Check(SprintFatigue.Advance(0.5f, true, 20f, 20f, 0.1f) == 1f, "Fatigue exceeded full strength.");
+        Check(SprintFatigue.Advance(1f, false, 0.1f, 20f, 0.1f) == 0f, "Fatigue did not recover.");
+        Check(SprintFatigue.Advance(0f, false, 0.1f, 20f, 0.1f) == 0f, "Fatigue became negative.");
+        Check(Math.Abs(SprintFatigue.SpeedLimit(1f, 14.5f, 0.8f) - 11.6f) < 0.00001f,
+            "Fatigue speed fraction was not applied.");
     }
 
     private static void CheckGameContracts(string root, string managed)

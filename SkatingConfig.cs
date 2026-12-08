@@ -4,14 +4,15 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace OPLSkating;
 
-// Defaults match CompetitiveSkating.dll v1041 from Workshop item 3670938826.
+// OPL defaults use the requested league preset; unspecified values retain Workshop v1041 tuning.
 public sealed class PhysicsSettings
 {
     public float ExplosiveStartMultiplier = 2.5f;
-    public float DirectionalBrakeMultiplier = 2.5f;
+    public float DirectionalBrakeMultiplier = 1f;
     public float SprintAccelBoostMultiplier = 2.2f;
     public float SprintStaminaRefundRate = 0.15f;
     public float SprintOverspeedBoost = 0.4f;
@@ -22,32 +23,32 @@ public sealed class PhysicsSettings
     public float BackwardTopFractionNormal = 1f;
     public float BackwardOverCapBleed = 0.6f;
     public float BackwardAccelBoost = 1f;
-    public float SkaterForwardCurve = 3.2f;
+    public float SkaterForwardCurve = 3.19999981f;
     public float SkaterBackwardCurve = 3.3f;
     public float EdgeworkScrubDeadZone = 2f;
     public float EdgeworkFullScrubAngle = 8f;
     public float EdgeworkMinSpeedRetention = 0.85f;
-    public float ForwardMaxLateralSpeed = 11f;
+    public float ForwardMaxLateralSpeed = 8f;
     public float BackwardMaxLateralSpeed = 10.5f;
-    public float ForwardLateralAcceleration = 27f;
-    public float BackwardLateralAcceleration = 25f;
-    public float AccelerationCurve = 1.5f;
-    public float LateralChargedSpeedMultiplier = 1.18f;
-    public float LateralChargeSeconds = 1.6f;
-    public float SprintCoastBleedRate = 0.5f;
+    public float ForwardLateralAcceleration = 30f;
+    public float BackwardLateralAcceleration = 20f;
+    public float AccelerationCurve = 2f;
+    public float LateralChargedSpeedMultiplier = 1f;
+    public float LateralChargeSeconds = 1.5999999f;
+    public float SprintCoastBleedRate = 0.099999994f;
     public float AirOverspeedBleedRate = 0.1f;
-    public float HighSpeedGlideFriction = 0.08f;
-    public float LowSpeedGlideFriction = 1.12f;
-    public float PowerStanceTurnBoost = 1.1f;
-    public float BaseStaminaDrain = 0.14f;
-    public float TransitionTaxMultiplier = 1.7f;
-    public float PowerStanceStaminaDrain = 0.15f;
-    public float CrossoverBoostMultiplier = 1.4f;
-    public float IdealCrossoverTiming = 0.3f;
-    public float CrossoverPerfectWindow = 0.2f;
-    public float CrossoverFalloffWindow = 0.35f;
+    public float HighSpeedGlideFriction = 0.099999994f;
+    public float LowSpeedGlideFriction = 1.1f;
+    public float PowerStanceTurnBoost = 1.4f;
+    public float BaseStaminaDrain = 0.37f;
+    public float TransitionTaxMultiplier = 2.1f;
+    public float PowerStanceStaminaDrain = 0.299999982f;
+    public float CrossoverBoostMultiplier = 0f;
+    public float IdealCrossoverTiming = 0.299999982f;
+    public float CrossoverPerfectWindow = 0f;
+    public float CrossoverFalloffWindow = 0f;
     public float ResidualPushDecay = 1.5f;
-    public float LateralToForwardTransfer = 0.2f;
+    public float LateralToForwardTransfer = 0f;
     public float MaxVelocitySpikePerFrame = 1.5f;
     public float TackleSpeedThreshold = 8.5f;
     public float TackleForceThreshold = 12f;
@@ -82,6 +83,12 @@ public sealed class PhysicsSettings
     public float EscapeAccel = 2f;
     public float EscapeAwayDot = 0.2f;
     public float EscapeStaminaPerSecond = 0.04f;
+
+    // Sprint slowdown is disabled when the minimum speed fraction is 1.
+    public float SprintFatigueThreshold = 1f;
+    public float SprintFatigueBuildSeconds = 20f;
+    public float SprintFatigueRecoverySeconds = 0.1f;
+    public float SprintFatigueMinSpeedFraction = 1f;
 
     // Gameplay coefficients that were inline constants in the original mod.
     public float MinimumMechanicStamina = 0.05f;
@@ -177,10 +184,21 @@ public sealed class SkatingConfig
 
     public static SkatingConfig LoadOrCreate(string path)
     {
-        SkatingConfig config = File.Exists(path)
-            ? JsonConvert.DeserializeObject<SkatingConfig>(File.ReadAllText(path),
-                new JsonSerializerSettings { MissingMemberHandling = MissingMemberHandling.Error })
-            : new SkatingConfig();
+        SkatingConfig config = new SkatingConfig();
+        if (File.Exists(path))
+        {
+            JObject document = JObject.Parse(File.ReadAllText(path));
+            JProperty settings = document.Property("Settings", StringComparison.OrdinalIgnoreCase);
+            if (settings != null)
+            {
+                if (document.Property("Physics", StringComparison.OrdinalIgnoreCase) != null)
+                    throw new InvalidDataException("Supply either Settings or Physics, not both.");
+                document["Physics"] = settings.Value;
+                settings.Remove();
+            }
+            config = document.ToObject<SkatingConfig>(JsonSerializer.Create(
+                new JsonSerializerSettings { MissingMemberHandling = MissingMemberHandling.Error }));
+        }
         if (config == null)
         {
             throw new InvalidDataException("The config must contain a JSON object.");
@@ -245,6 +263,9 @@ public sealed class SkatingConfig
         Require(Physics.EdgeworkMinSpeedRetention <= 1f && Physics.RearBumpElasticity <= 1f, "Speed retention and rear-bump elasticity must not exceed 1.");
         Require(Physics.RammedInverseMass >= 0.05f && Physics.RammedInverseMass <= 1f, "RammedInverseMass must be between 0.05 and 1.");
         Require(Physics.FallenHitInverseMass >= 0.02f && Physics.FallenHitInverseMass <= 1f, "FallenHitInverseMass must be between 0.02 and 1.");
+        Require(Physics.SprintFatigueThreshold > 0f && Physics.SprintFatigueThreshold <= 1f, "SprintFatigueThreshold must be greater than 0 and at most 1.");
+        Require(Physics.SprintFatigueBuildSeconds > 0f && Physics.SprintFatigueRecoverySeconds > 0f, "Sprint fatigue build/recovery times must be positive.");
+        Require(Physics.SprintFatigueMinSpeedFraction > 0f && Physics.SprintFatigueMinSpeedFraction <= 1f, "SprintFatigueMinSpeedFraction must be greater than 0 and at most 1.");
 
         var defaults = new SkatingConfig();
         ValidateOverrides(MovementOverrides, defaults.MovementOverrides, "MovementOverrides");

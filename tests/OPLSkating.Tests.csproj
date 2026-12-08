@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\SkatingConfig.cs" Link="SkatingConfig.cs" />
+    <Compile Include="..\SprintFatigue.cs" Link="SprintFatigue.cs" />
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(PuckGameDir)\Puck_Data\Managed\Newtonsoft.Json.dll</HintPath>
     </Reference>
