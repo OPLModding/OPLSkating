@@ -1,0 +1,115 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>false</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <PackageId>OPLSkating</PackageId>
+    <Authors>GWA</Authors>
+    <Company>GWA</Company>
+    <Product>OPLSkating</Product>
+    <AssemblyName>OPLSkating</AssemblyName>
+    <PuckGameDir Condition="'$(PuckGameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Puck</PuckGameDir>
+    <PuckManagedDir Condition="'$(PuckManagedDir)' == ''">$(PuckGameDir)\Puck_Data\Managed</PuckManagedDir>
+    <PluginDeployDir Condition="'$(PluginDeployDir)' == ''">$(PuckGameDir)\Plugins\OPLSkating</PluginDeployDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Plugin.cs" />
+
+    <Reference Include="0Harmony">
+      <HintPath>$(PuckManagedDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(PuckManagedDir)\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Puck">
+      <HintPath>$(PuckManagedDir)\Puck.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Puck.Core">
+      <HintPath>$(PuckManagedDir)\Puck.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Puck.UI">
+      <HintPath>$(PuckManagedDir)\Puck.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.Collections">
+      <HintPath>$(PuckManagedDir)\Unity.Collections.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.InputSystem">
+      <HintPath>$(PuckManagedDir)\Unity.InputSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.Netcode.Runtime">
+      <HintPath>$(PuckManagedDir)\Unity.Netcode.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(PuckManagedDir)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(PuckManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AssetBundleModule">
+      <HintPath>$(PuckManagedDir)\UnityEngine.AssetBundleModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(PuckManagedDir)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(PuckManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(PuckManagedDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIElementsModule">
+      <HintPath>$(PuckManagedDir)\UnityEngine.UIElementsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(PuckManagedDir)\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.VideoModule">
+      <HintPath>$(PuckManagedDir)\UnityEngine.VideoModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="PreBuildMessage" BeforeTargets="Build">
+    <Message Importance="high" Text="Building $(AssemblyName)..." />
+  </Target>
+
+  <Target Name="PostBuildMessage" AfterTargets="Build">
+    <Message Importance="high" Text="$(AssemblyName) built successfully!" />
+  </Target>
+
+  <Target Name="PostBuildDeploy" AfterTargets="Build">
+    <MakeDir Directories="$(PluginDeployDir)" />
+    <ItemGroup>
+      <ExistingPluginBinaries Include="$(PluginDeployDir)\*.dll" />
+      <ExistingPluginSymbols Include="$(PluginDeployDir)\*.pdb" />
+    </ItemGroup>
+
+    <Delete Files="@(ExistingPluginBinaries)" TreatErrorsAsWarnings="true" />
+    <Delete Files="@(ExistingPluginSymbols)" TreatErrorsAsWarnings="true" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(PluginDeployDir)\$(AssemblyName).dll" OverwriteReadOnlyFiles="true" />
+
+    <Message Importance="high" Text="Copied $(AssemblyName).dll to $(PluginDeployDir)" />
+  </Target>
+
+</Project>
