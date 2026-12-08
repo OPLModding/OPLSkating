@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net48</TargetFramework>
+    <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>1.1.0</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>false</ImplicitUsings>
     <Nullable>disable</Nullable>
@@ -12,13 +13,14 @@
     <Company>GWA</Company>
     <Product>OPLSkating</Product>
     <AssemblyName>OPLSkating</AssemblyName>
+    <DeployOnBuild Condition="'$(DeployOnBuild)' == ''">true</DeployOnBuild>
     <PuckGameDir Condition="'$(PuckGameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Puck</PuckGameDir>
     <PuckManagedDir Condition="'$(PuckManagedDir)' == ''">$(PuckGameDir)\Puck_Data\Managed</PuckManagedDir>
     <PluginDeployDir Condition="'$(PluginDeployDir)' == ''">$(PuckGameDir)\Plugins\OPLSkating</PluginDeployDir>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="Plugin.cs" />
+    <Compile Include="*.cs" />
 
     <Reference Include="0Harmony">
       <HintPath>$(PuckManagedDir)\0Harmony.dll</HintPath>
@@ -98,16 +100,10 @@
     <Message Importance="high" Text="$(AssemblyName) built successfully!" />
   </Target>
 
-  <Target Name="PostBuildDeploy" AfterTargets="Build">
-    <MakeDir Directories="$(PluginDeployDir)" />
-    <ItemGroup>
-      <ExistingPluginBinaries Include="$(PluginDeployDir)\*.dll" />
-      <ExistingPluginSymbols Include="$(PluginDeployDir)\*.pdb" />
-    </ItemGroup>
-
-    <Delete Files="@(ExistingPluginBinaries)" TreatErrorsAsWarnings="true" />
-    <Delete Files="@(ExistingPluginSymbols)" TreatErrorsAsWarnings="true" />
+  <Target Name="PostBuildDeploy" AfterTargets="Build" Condition="'$(DeployOnBuild)' == 'true'">
+    <MakeDir Directories="$(PluginDeployDir);$(PuckGameDir)\config" />
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(PluginDeployDir)\$(AssemblyName).dll" OverwriteReadOnlyFiles="true" />
+    <Copy SourceFiles="config\OPLSkating.json" DestinationFiles="$(PuckGameDir)\config\OPLSkating.json" Condition="!Exists('$(PuckGameDir)\config\OPLSkating.json')" />
 
     <Message Importance="high" Text="Copied $(AssemblyName).dll to $(PluginDeployDir)" />
   </Target>

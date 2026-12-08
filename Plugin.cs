@@ -1,8 +1,11 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 using UnityEngine.Rendering;
 
 namespace OPLSkating;
@@ -10,110 +13,169 @@ namespace OPLSkating;
 public class Plugin : global::IPuckPlugin
 {
     public const string ModName = "OPLSkating";
-    public const string ModVersion = "1.0.0";
+    public const string ModVersion = "1.1.0";
     public const string ModGuid = "gwa.puck.oplskating";
+    public const uint ModVersionHash = 1041;
+    public static SkatingConfig Settings { get; private set; } = new SkatingConfig();
+    public static PhysicsSettings Physics => Settings.Physics;
+    public static bool IsServerModded;
+    public static bool IsEnabled { get; private set; }
 
-    private static readonly Harmony HarmonyInstance = new Harmony(ModGuid);
+    public static string CarveBind = "<Keyboard>/c";
+    public static string LeftBind = "<Keyboard>/q";
+    public static string RightBind = "<Keyboard>/e";
+    public static readonly List<ButtonControl> CarveCtrls = new List<ButtonControl>();
+    public static readonly List<ButtonControl> LeftCtrls = new List<ButtonControl>();
+    public static readonly List<ButtonControl> RightCtrls = new List<ButtonControl>();
+    private static string _cachedCarvePath;
+    private static string _cachedLeftPath;
+    private static string _cachedRightPath;
+
+    private Harmony harmony;
+    private GameObject runtimeObject;
 
     public bool OnEnable()
     {
-        Log($"Enabling v{ModVersion}...");
-
+        if (IsEnabled) return true;
         try
         {
-            if (IsDedicatedServer())
+            if (Harmony.HasAnyPatches("com.pak.puck.competitiveskating"))
+                throw new InvalidOperationException("Disable the original Competitive Skating mod before enabling OPLSkating.");
+            string gameRoot = Path.GetDirectoryName(Application.dataPath);
+            string configPath = Path.Combine(gameRoot, "config", SkatingConfig.FileName);
+            Settings = SkatingConfig.LoadOrCreate(configPath);
+            GameCompatibility.Validate(Settings);
+            Log("Loaded physics settings from " + configPath);
+            harmony = new Harmony(ModGuid);
+            harmony.PatchAll(Assembly.GetExecutingAssembly());
+            BodyContacts.Enable();
+
+            if (!IsDedicatedServer())
             {
-                Log("Environment: dedicated server.");
-                Log("OPLSkating is designed to run on clients only.");
-                return true;
+                LoadSettings();
+                RefreshBindings();
+                InputSystem.onDeviceChange += OnDeviceChange;
             }
 
-            Log("Environment: client.");
-            PatchAllWithDiagnostics();
-            LogAllPatchedMethods();
-            Log("Enabled.");
+            IsEnabled = true;
+            IsServerModded = Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsServer;
+            runtimeObject = new GameObject("OPLSkating_Runtime");
+            runtimeObject.hideFlags = HideFlags.HideAndDontSave;
+            UnityEngine.Object.DontDestroyOnLoad(runtimeObject);
+            runtimeObject.AddComponent<ModSyncManager>();
+            if (!IsDedicatedServer()) runtimeObject.AddComponent<UIBootstrapper>();
+            Log("Enabled v" + ModVersion + " (Competitive Skating v1041 physics; current Puck API).");
             return true;
         }
         catch (Exception exception)
         {
-            LogError($"Failed to enable: {exception}");
+            LogError("Failed to enable: " + exception);
+            OnDisable();
             return false;
         }
     }
 
     public bool OnDisable()
     {
+        IsEnabled = false;
+        IsServerModded = false;
         try
         {
-            Log("Disabling...");
-            HarmonyInstance.UnpatchSelf();
+            if (!IsDedicatedServer()) InputSystem.onDeviceChange -= OnDeviceChange;
+            if (runtimeObject != null)
+            {
+                runtimeObject.GetComponent<ModSyncManager>()?.Shutdown();
+                UnityEngine.Object.Destroy(runtimeObject);
+                runtimeObject = null;
+            }
+            harmony?.UnpatchSelf();
+            foreach (PlayerInput input in UnityEngine.Object.FindObjectsByType<PlayerInput>())
+            {
+                if (input.IsOwner)
+                {
+                    input.LateralLeftInput.ClientValue = false;
+                    input.LateralRightInput.ClientValue = false;
+                }
+                if (Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsServer)
+                {
+                    input.LateralLeftInput.ServerValue = false;
+                    input.LateralRightInput.ServerValue = false;
+                }
+            }
+            BodyContacts.Disable();
+            PhysicsOverrides.RestoreAll();
+            FixedUpdate_Patch.RhythmStates.Clear();
+            Separation.Clear();
+            CompSkatingUI.Shutdown();
+            NativeRebindListener.Cancel();
             Log("Disabled.");
             return true;
         }
         catch (Exception exception)
         {
-            LogError($"Failed to disable: {exception}");
+            LogError("Failed to disable: " + exception);
             return false;
         }
     }
 
-    private static void PatchAllWithDiagnostics()
+    private static void OnDeviceChange(InputDevice device, InputDeviceChange change)
     {
-        Assembly assembly = Assembly.GetExecutingAssembly();
-        var patchTypes = assembly
-            .GetTypes()
-            .Where(type => type.GetCustomAttributes(typeof(HarmonyPatch), inherit: false).Any())
-            .OrderBy(type => type.FullName, StringComparer.Ordinal);
+        _cachedCarvePath = null;
+        _cachedLeftPath = null;
+        _cachedRightPath = null;
+        RefreshBindings();
+    }
 
-        foreach (var patchType in patchTypes)
+    private void LoadSettings()
+    {
+        CarveBind = PlayerPrefs.GetString("OPLSkating_CarveBind", PlayerPrefs.GetString("CompetitiveSkating_CarveBind", "<Keyboard>/c"));
+        LeftBind = PlayerPrefs.GetString("OPLSkating_LeftBind", PlayerPrefs.GetString("CompetitiveSkating_LeftBind", "<Keyboard>/q"));
+        RightBind = PlayerPrefs.GetString("OPLSkating_RightBind", PlayerPrefs.GetString("CompetitiveSkating_RightBind", "<Keyboard>/e"));
+    }
+
+    public static void RefreshBindings()
+    {
+        if (_cachedCarvePath != CarveBind)
         {
-            Log($"Patching class {patchType.FullName}...");
+            ParseCombo(CarveBind, CarveCtrls);
+            _cachedCarvePath = CarveBind;
+        }
+        if (_cachedLeftPath != LeftBind)
+        {
+            ParseCombo(LeftBind, LeftCtrls);
+            _cachedLeftPath = LeftBind;
+        }
+        if (_cachedRightPath != RightBind)
+        {
+            ParseCombo(RightBind, RightCtrls);
+            _cachedRightPath = RightBind;
+        }
+    }
 
-            try
+    private static void ParseCombo(string bindString, List<ButtonControl> controlList)
+    {
+        controlList.Clear();
+        if (string.IsNullOrEmpty(bindString))
+        {
+            return;
+        }
+        string[] array = bindString.Split(new string[1] { " + " }, StringSplitOptions.RemoveEmptyEntries);
+        string[] array2 = array;
+        foreach (string text in array2)
+        {
+            if (InputSystem.FindControl(text.Trim()) is ButtonControl item)
             {
-                HarmonyInstance.CreateClassProcessor(patchType).Patch();
-            }
-            catch (Exception exception)
-            {
-                throw new InvalidOperationException(
-                    "Failed while patching class " + patchType.FullName,
-                    exception);
+                controlList.Add(item);
             }
         }
     }
 
-    private static bool IsDedicatedServer()
+
+    public static bool IsDedicatedServer()
     {
         return SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
     }
 
-    private static void LogAllPatchedMethods()
-    {
-        string pluginId = HarmonyInstance.Id;
-
-        var patchedMethods = HarmonyInstance
-            .GetPatchedMethods()
-            .Select(method => new { method, info = Harmony.GetPatchInfo(method) })
-            .Where(entry =>
-                entry.info.Prefixes.Any(patch => patch.owner == pluginId) ||
-                entry.info.Postfixes.Any(patch => patch.owner == pluginId) ||
-                entry.info.Transpilers.Any(patch => patch.owner == pluginId) ||
-                entry.info.Finalizers.Any(patch => patch.owner == pluginId))
-            .Select(entry => entry.method);
-
-        foreach (var method in patchedMethods)
-        {
-            Log($"Patched: {method.DeclaringType?.FullName}.{method.Name}");
-        }
-    }
-
-    public static void Log(string message)
-    {
-        Debug.Log($"[{ModName}] {message}");
-    }
-
-    public static void LogError(string message)
-    {
-        Debug.LogError($"[{ModName}] {message}");
-    }
+    public static void Log(string message) => Debug.Log("[" + ModName + "] " + message);
+    public static void LogError(string message) => Debug.LogError("[" + ModName + "] " + message);
 }
